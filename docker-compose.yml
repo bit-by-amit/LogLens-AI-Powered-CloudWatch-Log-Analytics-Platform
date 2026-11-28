@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cloudwatch_assistant
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d cloudwatch_assistant"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      ROLE: api
+      PORT: 4000
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/cloudwatch_assistant
+      JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-me-before-deploy}
+      CORS_ORIGIN: http://localhost:5173
+      LOG_SOURCE: ${LOG_SOURCE:-mock}
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      AWS_LOG_GROUP: ${AWS_LOG_GROUP:-/aws/application/auth-api}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["npm", "run", "worker"]
+    environment:
+      NODE_ENV: development
+      ROLE: worker
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/cloudwatch_assistant
+      JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-me-before-deploy}
+      LOG_SOURCE: ${LOG_SOURCE:-mock}
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      AWS_LOG_GROUP: ${AWS_LOG_GROUP:-/aws/application/auth-api}
+      CLOUDWATCH_QUERY_LIMIT: ${CLOUDWATCH_QUERY_LIMIT:-1000}
+      CLOUDWATCH_QUERY_TIMEOUT_MS: ${CLOUDWATCH_QUERY_TIMEOUT_MS:-300000}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-2000}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      API_PROXY_TARGET: http://api:4000
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
+
+volumes:
+  postgres_data:
